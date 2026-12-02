@@ -12,6 +12,7 @@ permissions:
 
 env:
   TOFU_VERSION: 1.13.1
+  AWS_REGION: eu-central-1
 
 jobs:
   fmt:
@@ -31,6 +32,8 @@ jobs:
       matrix:
         dir:
           - bootstrap/github-oidc
+          - infra/modules/network
+          - infra/envs/dev
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
@@ -43,3 +46,93 @@ jobs:
         run: tofu init -backend=false
       - name: Validate
         run: tofu validate
+
+  plan:
+    if: github.event_name == 'pull_request'
+    needs: [fmt, validate]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [infra/envs/dev]
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      - name: Get AWS credentials (plan role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Init
+        run: tofu init -input=false
+
+      - name: Plan
+        run: |
+          tofu plan -input=false -no-color -lock-timeout=60s -out=tfplan
+          tofu show -no-color tfplan > plan.txt
+
+      - name: Post plan as a PR comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = fs.readFileSync('${{ matrix.dir }}/plan.txt', 'utf8');
+            if (plan.length > 60000) plan = plan.slice(0, 60000) + '\n... (truncated)';
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `### Plan for \`${{ matrix.dir }}\`\n\`\`\`\n${plan}\n\`\`\``
+            });
+
+  apply-dev:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [fmt, validate]
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency: apply-dev
+    defaults:
+      run:
+        working-directory: infra/envs/dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      - name: Get AWS credentials (apply role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Init
+        run: tofu init -input=false
+
+      - name: Plan
+        run: tofu plan -input=false -no-color -lock-timeout=60s -out=tfplan
+
+      - name: Apply
+        run: tofu apply -input=false -lock-timeout=60s tfplan
+
+  ci-ok:
+    if: always()
+    needs: [fmt, validate, plan]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All checks passed
+        run: |
+          echo '${{ toJSON(needs) }}'
+          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
+            echo "A required job failed or was cancelled"
+            exit 1
+          fi
