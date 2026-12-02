@@ -84,6 +84,7 @@ resource "aws_iam_role" "apply" {
           "token.actions.githubusercontent.com:sub" = [
             "${local.gh_repo}:environment:dev",
             "${local.gh_repo}:environment:prod",
+            "${local.gh_repo}:environment:shared",
           ]
         }
       }
