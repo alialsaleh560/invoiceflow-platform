@@ -47,6 +47,28 @@ jobs:
       - name: Validate
         run: tofu validate
 
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Checkov
+        run: pip install checkov
+
+      - name: Scan Terraform with Checkov (report only for now)
+        run: |
+          checkov --directory . --framework terraform --compact --quiet --soft-fail | tee checkov.txt
+          {
+            echo "## Checkov findings"
+            echo '```'
+            cat checkov.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   plan:
     if: github.event_name == 'pull_request'
     needs: [fmt, validate]
@@ -126,7 +148,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [fmt, validate, plan]
+    needs: [fmt, validate, security-scan, plan]
     runs-on: ubuntu-latest
     steps:
       - name: All checks passed
