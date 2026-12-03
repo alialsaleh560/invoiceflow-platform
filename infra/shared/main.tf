@@ -14,6 +14,10 @@ resource "aws_ecr_repository" "this" {
   }
 }
 
+resource "aws_route53_zone" "invoiceflow" {
+  name = "invoiceflow.alialsaleh-cloud.com"
+}
+
 # Delete untagged images after 7 days, and keep at most 20 tagged images
 resource "aws_ecr_lifecycle_policy" "this" {
   for_each   = aws_ecr_repository.this
