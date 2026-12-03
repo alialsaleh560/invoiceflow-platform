@@ -1,0 +1,44 @@
+name: destroy-dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "destroy dev" to confirm
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TOFU_VERSION: 1.13.1
+  AWS_REGION: eu-central-1
+
+jobs:
+  destroy:
+    if: inputs.confirm == 'destroy dev'
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency: apply-dev
+    defaults:
+      run:
+        working-directory: infra/envs/dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      - name: Get AWS credentials (apply role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Init
+        run: tofu init -input=false
+
+      - name: Destroy
+        run: tofu destroy -input=false -auto-approve -lock-timeout=60s

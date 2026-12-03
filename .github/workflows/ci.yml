@@ -33,6 +33,7 @@ jobs:
         dir:
           - bootstrap/github-oidc
           - infra/modules/network
+          - infra/shared
           - infra/envs/dev
     defaults:
       run:
@@ -76,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dir: [infra/envs/dev]
+        dir: [infra/shared, infra/envs/dev]
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
@@ -114,6 +115,37 @@ jobs:
               issue_number: context.issue.number,
               body: `### Plan for \`${{ matrix.dir }}\`\n\`\`\`\n${plan}\n\`\`\``
             });
+
+  apply-shared:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [fmt, validate]
+    runs-on: ubuntu-latest
+    environment: shared
+    concurrency: apply-shared
+    defaults:
+      run:
+        working-directory: infra/shared
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      - name: Get AWS credentials (apply role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Init
+        run: tofu init -input=false
+
+      - name: Plan
+        run: tofu plan -input=false -no-color -lock-timeout=60s -out=tfplan
+
+      - name: Apply
+        run: tofu apply -input=false -lock-timeout=60s tfplan
 
   apply-dev:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
