@@ -188,7 +188,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.app }}
-        run: docker build -t invoiceflow-${{ matrix.app }}:${{ github.sha }} app/${{ matrix.app }}
+        run: docker build --provenance=false -t invoiceflow-${{ matrix.app }}:${{ github.sha }} app/${{ matrix.app }}
 
   publish-images:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -213,7 +213,7 @@ jobs:
         env:
           IMAGE: ${{ steps.ecr.outputs.registry }}/invoiceflow-${{ matrix.app }}:${{ github.sha }}
         run: |
-          docker build -t "$IMAGE" app/${{ matrix.app }}
+          docker build --provenance=false -t "$IMAGE" app/${{ matrix.app }}
           docker push "$IMAGE"
   ci-ok:
     if: always()
