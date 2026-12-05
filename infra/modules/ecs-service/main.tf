@@ -1,0 +1,137 @@
+# --- Logs: where the container's stdout goes ---
+resource "aws_cloudwatch_log_group" "this" {
+  name              = "/ecs/${var.name}"
+  retention_in_days = var.log_retention_days
+}
+
+# --- Trust policy shared by both roles: WHO can wear the hat ---
+data "aws_iam_policy_document" "ecs_tasks_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+# --- Execution role: used by ECS to pull the image and write logs ---
+resource "aws_iam_role" "execution" {
+  name               = "${var.name}-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "execution" {
+  role       = aws_iam_role.execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+# --- Task role: used by OUR code inside the container ---
+# Empty for now: S3 and SQS permissions come in Phase 4
+resource "aws_iam_role" "task" {
+  name               = "${var.name}-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+data "aws_region" "current" {}
+
+locals {
+  # Only the API has a port. The worker gets an empty list.
+  port_mappings = var.container_port == null ? [] : [{
+    containerPort = var.container_port
+    protocol      = "tcp"
+  }]
+}
+
+resource "aws_ecs_task_definition" "this" {
+  family                   = var.name
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = var.cpu
+  memory                   = var.memory
+  execution_role_arn       = aws_iam_role.execution.arn
+  task_role_arn            = aws_iam_role.task.arn
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "X86_64"
+  }
+
+  container_definitions = jsonencode([{
+    name         = "app"
+    image        = var.image
+    essential    = true
+    portMappings = local.port_mappings
+    environment  = [for k, v in var.environment : { name = k, value = v }]
+
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = aws_cloudwatch_log_group.this.name
+        awslogs-region        = data.aws_region.current.name
+        awslogs-stream-prefix = "app"
+      }
+    }
+  }])
+}
+
+# --- Task security group: who can reach the tasks ---
+resource "aws_security_group" "task" {
+  name        = "${var.name}-task"
+  description = "ECS tasks for ${var.name}"
+  vpc_id      = var.vpc_id
+}
+
+# Only the ALB may reach the app port (API only)
+resource "aws_vpc_security_group_ingress_rule" "from_alb" {
+  count                        = var.load_balanced ? 1 : 0
+  security_group_id            = aws_security_group.task.id
+  referenced_security_group_id = var.alb_security_group_id
+  from_port                    = var.container_port
+  to_port                      = var.container_port
+  ip_protocol                  = "tcp"
+}
+
+# Tasks call out to ECR, CloudWatch, S3, SQS (through the NAT / S3 endpoint)
+resource "aws_vpc_security_group_egress_rule" "all" {
+  security_group_id = aws_security_group.task.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
+
+# --- The service: keeps N tasks running ---
+resource "aws_ecs_service" "this" {
+  name            = var.name
+  cluster         = var.cluster_arn
+  task_definition = aws_ecs_task_definition.this.arn
+  desired_count   = var.desired_count
+  launch_type     = "FARGATE"
+
+  network_configuration {
+    subnets          = var.subnet_ids
+    security_groups  = [aws_security_group.task.id]
+    assign_public_ip = false
+  }
+
+  # Only added when load_balanced = true
+  dynamic "load_balancer" {
+    for_each = var.load_balanced ? [1] : []
+    content {
+      target_group_arn = var.target_group_arn
+      container_name   = "app"
+      container_port   = var.container_port
+    }
+  }
+
+  health_check_grace_period_seconds = var.load_balanced ? 30 : null
+
+  # Rolling deploys: start new tasks first, then stop the old ones
+  deployment_minimum_healthy_percent = 100
+  deployment_maximum_percent         = 200
+
+  # If the new version keeps failing, roll back automatically
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+}
