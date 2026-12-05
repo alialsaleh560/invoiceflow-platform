@@ -1,1 +1,1 @@
-api_image_tag = "1924c07cef4760ae8218176bba639cc3e953913c"
+api_image_tag = "fc4dee9610b60b32f38eec104fee8ce1c59fa79d"
