@@ -52,6 +52,32 @@ module "api" {
   alb_security_group_id = module.alb.alb_security_group_id
 }
 
+data "aws_ecr_repository" "worker" {
+  name = "invoiceflow-worker"
+}
+
+module "worker" {
+  source        = "../../modules/ecs-service"
+  name          = "invoiceflow-dev-worker"
+  cluster_arn   = aws_ecs_cluster.this.arn
+  image         = "${data.aws_ecr_repository.worker.repository_url}:${var.worker_image_tag}"
+  desired_count = 1
+
+  vpc_id     = module.network.vpc_id
+  subnet_ids = module.network.private_subnet_ids
+
+  environment = {
+    AWS_REGION    = "eu-central-1"
+    QUEUE_URL     = module.storage.queue_url
+    BUCKET_NAME   = module.storage.bucket_name
+    DB_HOST       = module.database.address
+    DB_NAME       = module.database.db_name
+    DB_SECRET_ARN = module.database.secret_arn
+  }
+
+  load_balanced = false
+}
+
 module "storage" {
   source        = "../../modules/storage"
   name          = "invoiceflow-dev"
@@ -65,7 +91,8 @@ module "database" {
   subnet_ids = module.network.private_subnet_ids
 
   allowed_security_groups = {
-    api = module.api.security_group_id
+    api    = module.api.security_group_id
+    worker = module.worker.security_group_id
   }
 
   # -----------Dev only--
@@ -101,4 +128,36 @@ resource "aws_iam_role_policy" "api_task" {
   name   = "app-access"
   role   = module.api.task_role_name
   policy = data.aws_iam_policy_document.api_task.json
+}
+
+data "aws_iam_policy_document" "worker_task" {
+  statement {
+    sid       = "ConsumeJobs"
+    actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
+    resources = [module.storage.queue_arn]
+  }
+
+  statement {
+    sid       = "ReadUploads"
+    actions   = ["s3:GetObject"]
+    resources = ["${module.storage.bucket_arn}/uploads/*"]
+  }
+
+  statement {
+    sid       = "WriteReports"
+    actions   = ["s3:PutObject"]
+    resources = ["${module.storage.bucket_arn}/reports/*"]
+  }
+
+  statement {
+    sid       = "ReadDbSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [module.database.secret_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "worker_task" {
+  name   = "app-access"
+  role   = module.worker.task_role_name
+  policy = data.aws_iam_policy_document.worker_task.json
 }
