@@ -189,6 +189,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.app }}
         run: docker build --provenance=false -t invoiceflow-${{ matrix.app }}:${{ github.sha }} app/${{ matrix.app }}
+      - name: Smoke test API
+        if: matrix.app == 'api'
+        run: |
+          docker run -d --rm -p 8000:8000 --name smoke invoiceflow-api:${{ github.sha }}
+          for i in $(seq 1 15); do
+            if curl -fsS http://localhost:8000/health; then
+              echo ""
+              echo "API is healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API never became healthy"
+          docker logs smoke
+          exit 1
+
+      - name: Smoke test worker
+        if: matrix.app == 'worker'
+        run: |
+          docker run --rm -v "$PWD/app/samples:/data:ro" invoiceflow-worker:${{ github.sha }} \
+            python worker.py --check /data/invoices.csv
 
   publish-images:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
