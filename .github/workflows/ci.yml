@@ -30,9 +30,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dir:
+         dir:
           - bootstrap/github-oidc
           - infra/modules/network
+          - infra/modules/alb
+          - infra/modules/ecs-service
+          - infra/modules/storage
           - infra/shared
           - infra/envs/dev
     defaults:
