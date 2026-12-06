@@ -38,6 +38,7 @@ jobs:
           - infra/modules/storage
           - infra/shared
           - infra/envs/dev
+          - infra/modules/database
     defaults:
       run:
         working-directory: ${{ matrix.dir }}

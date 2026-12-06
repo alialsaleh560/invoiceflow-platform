@@ -53,3 +53,19 @@ module "storage" {
   name          = "invoiceflow-dev"
   force_destroy = true
 }
+
+module "database" {
+  source     = "../../modules/database"
+  name       = "invoiceflow-dev"
+  vpc_id     = module.network.vpc_id
+  subnet_ids = module.network.private_subnet_ids
+
+  allowed_security_groups = {
+    api = module.api.security_group_id
+  }
+
+  # -----------Dev only--
+  backup_retention_days = 1
+  deletion_protection   = false
+  skip_final_snapshot   = true
+}
