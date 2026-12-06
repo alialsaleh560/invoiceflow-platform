@@ -39,7 +39,11 @@ module "api" {
   subnet_ids = module.network.private_subnet_ids
 
   environment = {
-    AWS_REGION = "eu-central-1"
+    AWS_REGION    = "eu-central-1"
+    BUCKET_NAME   = module.storage.bucket_name
+    DB_HOST       = module.database.address
+    DB_NAME       = module.database.db_name
+    DB_SECRET_ARN = module.database.secret_arn
   }
 
   load_balanced         = true
@@ -68,4 +72,33 @@ module "database" {
   backup_retention_days = 1
   deletion_protection   = false
   skip_final_snapshot   = true
+}
+
+data "aws_iam_policy_document" "api_task" {
+  # Customers upload with URLs the API signs, so the API needs PutObject
+  statement {
+    sid       = "SignUploadUrls"
+    actions   = ["s3:PutObject"]
+    resources = ["${module.storage.bucket_arn}/uploads/*"]
+  }
+
+  # ...and download reports with URLs the API signs
+  statement {
+    sid       = "SignReportUrls"
+    actions   = ["s3:GetObject"]
+    resources = ["${module.storage.bucket_arn}/reports/*"]
+  }
+
+  # Read the database password
+  statement {
+    sid       = "ReadDbSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [module.database.secret_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "api_task" {
+  name   = "app-access"
+  role   = module.api.task_role_name
+  policy = data.aws_iam_policy_document.api_task.json
 }
