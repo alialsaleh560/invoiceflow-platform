@@ -1,0 +1,54 @@
+
+name: destroy-prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type: destroy prod"
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TOFU_VERSION: 1.13.1
+  AWS_REGION: eu-central-1
+  TF_VAR_image_tag: unused
+  TF_VAR_allow_destroy: "true"
+
+jobs:
+  destroy:
+    if: inputs.confirm == 'destroy prod'
+    runs-on: ubuntu-latest
+    environment: prod
+    concurrency: apply-prod
+    defaults:
+      run:
+        working-directory: infra/envs/prod
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+
+      - name: Get AWS credentials (apply role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Init
+        run: tofu init -input=false
+
+      - name: Tear down prod
+        run: |
+          if [ -z "$(tofu state list)" ]; then
+            echo "Prod is already empty. Nothing to destroy."
+            exit 0
+          fi
+          tofu apply -auto-approve -input=false -lock-timeout=60s -target=module.database -target=module.storage
+          tofu destroy -auto-approve -input=false -lock-timeout=60s

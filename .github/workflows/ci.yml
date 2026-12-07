@@ -40,6 +40,7 @@ jobs:
           - infra/shared
           - infra/envs/dev
           - infra/modules/database
+          - infra/envs/prod
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
@@ -82,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dir: [infra/shared, infra/envs/dev]
+        dir: [infra/shared, infra/envs/dev ,infra/envs/prod]
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
@@ -182,6 +183,71 @@ jobs:
 
       - name: Apply
         run: tofu apply -input=false -lock-timeout=60s tfplan
+
+      - name: Verify dev runs this commit
+        run: |
+          aws ecs wait services-stable --cluster invoiceflow-dev \
+            --services invoiceflow-dev-api invoiceflow-dev-worker
+          for svc in invoiceflow-dev-api invoiceflow-dev-worker; do
+            td=$(aws ecs describe-services --cluster invoiceflow-dev --services "$svc" \
+                   --query "services[0].taskDefinition" --output text)
+            img=$(aws ecs describe-task-definition --task-definition "$td" \
+                   --query "taskDefinition.containerDefinitions[0].image" --output text)
+            echo "$svc runs $img"
+            if [[ "$img" != *":${{ github.sha }}" ]]; then
+              echo "$svc is not running this commit. Did the deployment roll back?"
+              exit 1
+            fi
+          done
+          curl -fsS https://dev.invoiceflow.alialsaleh-cloud.com/health
+          
+  apply-prod:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [apply-dev]
+    runs-on: ubuntu-latest
+    environment: prod
+    concurrency: apply-prod
+    defaults:
+      run:
+        working-directory: infra/envs/prod
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      - name: Get AWS credentials (apply role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Init
+        run: tofu init -input=false
+
+      - name: Plan
+        run: tofu plan -input=false -no-color -lock-timeout=60s -out=tfplan
+
+      - name: Apply
+        run: tofu apply -input=false -lock-timeout=60s tfplan
+
+      - name: Verify prod runs this commit
+        run: |
+          aws ecs wait services-stable --cluster invoiceflow-prod \
+            --services invoiceflow-prod-api invoiceflow-prod-worker
+          for svc in invoiceflow-prod-api invoiceflow-prod-worker; do
+            td=$(aws ecs describe-services --cluster invoiceflow-prod --services "$svc" \
+                   --query "services[0].taskDefinition" --output text)
+            img=$(aws ecs describe-task-definition --task-definition "$td" \
+                   --query "taskDefinition.containerDefinitions[0].image" --output text)
+            echo "$svc runs $img"
+            if [[ "$img" != *":${{ github.sha }}" ]]; then
+              echo "$svc is not running this commit. Did the deployment roll back?"
+              exit 1
+            fi
+          done
+          curl -fsS https://prod.invoiceflow.alialsaleh-cloud.com/health
 
 
   build-images:
