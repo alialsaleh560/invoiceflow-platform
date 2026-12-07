@@ -32,7 +32,7 @@ module "api" {
   source        = "../../modules/ecs-service"
   name          = "invoiceflow-dev-api"
   cluster_arn   = aws_ecs_cluster.this.arn
-  image         = "${data.aws_ecr_repository.api.repository_url}:${var.api_image_tag}"
+  image         = "${data.aws_ecr_repository.api.repository_url}:${var.image_tag}"
   desired_count = 2
 
   vpc_id     = module.network.vpc_id
@@ -60,7 +60,7 @@ module "worker" {
   source        = "../../modules/ecs-service"
   name          = "invoiceflow-dev-worker"
   cluster_arn   = aws_ecs_cluster.this.arn
-  image         = "${data.aws_ecr_repository.worker.repository_url}:${var.worker_image_tag}"
+  image         = "${data.aws_ecr_repository.worker.repository_url}:${var.image_tag}"
   desired_count = 1
 
   vpc_id     = module.network.vpc_id

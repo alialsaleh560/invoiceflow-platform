@@ -13,6 +13,7 @@ permissions:
 env:
   TOFU_VERSION: 1.13.1
   AWS_REGION: eu-central-1
+  TF_VAR_image_tag: ${{ github.sha }}
 
 jobs:
   fmt:
@@ -153,7 +154,7 @@ jobs:
 
   apply-dev:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [fmt, validate]
+    needs: [fmt, validate,publish-images]
     runs-on: ubuntu-latest
     environment: dev
     concurrency: apply-dev
