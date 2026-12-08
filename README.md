@@ -2,7 +2,7 @@
 
 A self-service platform for running containerized services on AWS, built with OpenTofu (Terraform compatible) and GitHub Actions. The first workload on it is a small invoice processing app.
 
-Status: phases 1 to 3 are done. The API runs on ECS Fargate in dev behind HTTPS at dev.invoiceflow.alialsaleh-cloud.com. Phase 4 (data and the worker) is next.
+Status: phases 1 to 4 are done. The API and the worker run on ECS Fargate in dev behind HTTPS at dev.invoiceflow.alialsaleh-cloud.com, and an uploaded CSV is processed end to end. Phase 5 (CI/CD and prod) is in progress.
 
 ## The problem
 
@@ -12,7 +12,7 @@ This project gives teams a standard path instead. A team describes its service i
 
 ## The workload
 
-Finance uploads CSV files of invoices. The app checks every row, totals amounts per supplier, flags unusual amounts, stores the results and produces a downloadable report.
+Finance uploads CSV files of invoices. The app checks every row, totals amounts per supplier, flags unusual amounts, stores the results and produces a downloadable report. Later the app will also accept PDF and photo invoices, using Amazon Textract to read them.
 
 Processing a large file can take a while, so the work is split in two:
 
@@ -27,7 +27,7 @@ These are the goals the project is measured against. Each one gets a result once
 
 - A new service running in prod in under 15 minutes, by adding one config file. Not yet tested.
 - A failed deployment rolls back automatically. Built (ECS deployment circuit breaker with rollback), not yet tested with a bad release.
-- No stored credentials anywhere. Done for CI (OIDC) and for the tasks (IAM roles). Secrets Manager for the database comes in phase 4.
+- No stored credentials anywhere. Done for CI (OIDC), for the tasks (IAM roles) and for the database (the password is managed by RDS in Secrets Manager).
 - The worker scales out with the queue and back in when it is empty. Not yet built.
 - Every change goes through a pull request with checks and a posted plan. Done. The main branch only accepts pull requests, and the CI checks have to pass before a merge.
 
@@ -44,6 +44,7 @@ In scope:
 - CloudWatch logs, dashboard and alarms with SNS email
 - GitHub Actions with OIDC: checks, plan on PR, deploy dev, approval, deploy prod
 - Security scanning in CI (Checkov for the infrastructure, ECR scan on push for the images)
+- Amazon Textract for PDF and photo invoices (phase 8)
 
 Out of scope for now: multiple regions, Kubernetes (EKS), WAF, blue/green deployments and a frontend web UI.
 
@@ -79,10 +80,11 @@ A separate workflow destroys dev on demand. I run it at the end of every working
 - Phase 1, foundation: repo, CI, network, ECR, domain. Done.
 - Phase 2, containerize the API and worker, build and push from CI. Done.
 - Phase 3, the alb and ecs-service modules, the API running in dev over HTTPS. Done.
-- Phase 4, data: RDS, Secrets Manager, S3, SQS, and the worker.
-- Phase 5, app CI/CD with approval and rollback, and the prod environment.
+- Phase 4, data: RDS, Secrets Manager, S3, SQS, and the worker. Done.
+- Phase 5, app CI/CD with approval and rollback, and the prod environment. In progress.
 - Phase 6, operations: dashboard, alarms, runbook, failure test.
 - Phase 7, security fixes, cost breakdown, decision records, demo.
+- Phase 8, read PDF and photo invoices with Amazon Textract (AnalyzeExpense), feeding the same validation and anomaly checks as CSV uploads.
 
 ## Decisions
 
@@ -97,7 +99,7 @@ Short notes on why things were chosen. Full records will go in docs/decisions.
 - A delegated subdomain instead of records in my main account. CI only has access to the project account, and a mistake can only affect invoiceflow names.
 - Images tagged with the commit SHA in immutable repositories. I always know which commit is running, and rolling back means picking an older tag.
 - TLS ends at the ALB. Traffic to the tasks stays in private subnets and is limited by security groups.
-- The image tag for dev is set in terraform.tfvars for now. Phase 5 will let the pipeline pass it in.
+- The pipeline sets the image tag from the commit SHA. Dev and prod deploy the images built in the same run, and prod only gets a commit that is already running in dev.
 - Python dependencies are fully pinned. requirements.in holds the ranges I want, and requirements.txt pins every package, including the indirect ones.
 
 ## Problems I ran into

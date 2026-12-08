@@ -199,7 +199,8 @@ jobs:
               exit 1
             fi
           done
-          curl -fsS https://dev.invoiceflow.alialsaleh-cloud.com/health
+            curl -fsS --max-time 10 --retry 12 --retry-delay 10 --retry-all-errors \
+            https://dev.invoiceflow.alialsaleh-cloud.com/health
           
   apply-prod:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -247,7 +248,8 @@ jobs:
               exit 1
             fi
           done
-          curl -fsS https://prod.invoiceflow.alialsaleh-cloud.com/health
+          curl -fsS --max-time 10 --retry 12 --retry-delay 10 --retry-all-errors \
+            https://prod.invoiceflow.alialsaleh-cloud.com/health
 
 
   build-images:
