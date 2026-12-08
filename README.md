@@ -26,7 +26,7 @@ Processing a large file can take a while, so the work is split in two:
 These are the goals the project is measured against. Each one gets a result once it has been built and tested.
 
 - A new service running in prod in under 15 minutes, by adding one config file. Not yet tested.
-- A failed deployment rolls back automatically. Built (ECS deployment circuit breaker with rollback), not yet tested with a bad release.
+- A failed deployment rolls back automatically. Tested: a wrong database name in dev made the new API tasks crash, ECS rolled back to the previous version, users kept getting 200 responses, and the pipeline stopped before prod.
 - No stored credentials anywhere. Done for CI (OIDC), for the tasks (IAM roles) and for the database (the password is managed by RDS in Secrets Manager).
 - The worker scales out with the queue and back in when it is empty. Not yet built.
 - Every change goes through a pull request with checks and a posted plan. Done. The main branch only accepts pull requests, and the CI checks have to pass before a merge.
@@ -101,6 +101,7 @@ Short notes on why things were chosen. Full records will go in docs/decisions.
 - TLS ends at the ALB. Traffic to the tasks stays in private subnets and is limited by security groups.
 - The pipeline sets the image tag from the commit SHA. Dev and prod deploy the images built in the same run, and prod only gets a commit that is already running in dev.
 - Python dependencies are fully pinned. requirements.in holds the ranges I want, and requirements.txt pins every package, including the indirect ones.
+- The AWS account is on the Free plan, which allows at most 1 day of RDS backups. Prod is Multi-AZ with 1-day backups; on a paid account it would keep 7 days.
 
 ## Problems I ran into
 
