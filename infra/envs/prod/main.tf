@@ -96,7 +96,7 @@ module "database" {
   }
 
   multi_az              = true
-  backup_retention_days = 7
+  backup_retention_days = 1
   deletion_protection   = !var.allow_destroy
   skip_final_snapshot   = var.allow_destroy
 }
