@@ -42,7 +42,7 @@ module "api" {
     AWS_REGION    = "eu-central-1"
     BUCKET_NAME   = module.storage.bucket_name
     DB_HOST       = module.database.address
-    DB_NAME       = "invoicefIow"
+    DB_NAME       = module.database.db_name
     DB_SECRET_ARN = module.database.secret_arn
   }
 
