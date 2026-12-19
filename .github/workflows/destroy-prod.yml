@@ -46,9 +46,11 @@ jobs:
 
       - name: Tear down prod
         run: |
-          if [ -z "$(tofu state list)" ]; then
+          resources=$(tofu state list)
+          if [ -z "$resources" ]; then
             echo "Prod is already empty. Nothing to destroy."
             exit 0
           fi
+          echo "Resources in state: $(echo "$resources" | wc -l)"
           tofu apply -auto-approve -input=false -lock-timeout=60s -target=module.database -target=module.storage
           tofu destroy -auto-approve -input=false -lock-timeout=60s
