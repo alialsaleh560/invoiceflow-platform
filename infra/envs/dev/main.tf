@@ -161,3 +161,13 @@ resource "aws_iam_role_policy" "worker_task" {
   role   = module.worker.task_role_name
   policy = data.aws_iam_policy_document.worker_task.json
 }
+
+module "monitoring" {
+  source                  = "../../modules/monitoring"
+  name                    = "invoiceflow-dev"
+  alert_email             = var.alert_email
+  alb_arn_suffix          = module.alb.alb_arn_suffix
+  target_group_arn_suffix = module.alb.target_group_arn_suffix
+  queue_name              = module.storage.queue_name
+  dlq_name                = module.storage.dlq_name
+}
