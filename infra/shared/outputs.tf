@@ -11,3 +11,7 @@ output "zone_name_servers" {
 output "zone_id" {
   value = aws_route53_zone.invoiceflow.zone_id
 }
+
+output "alerts_topic_arn" {
+  value = aws_sns_topic.alerts.arn
+}
