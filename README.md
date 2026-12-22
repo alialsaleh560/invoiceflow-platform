@@ -88,7 +88,7 @@ A separate workflow destroys dev on demand. I run it at the end of every working
 
 ## Decisions
 
-Short notes on why things were chosen. Full records will go in docs/decisions.
+Short notes on why things were chosen. The bigger ones have full records in [docs/decisions](docs/decisions/README.md).
 
 - ECS Fargate over EKS: no control plane cost and less to operate at this size.
 - Fargate over ECS on EC2: no servers to patch or scale.
