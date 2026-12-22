@@ -2,11 +2,9 @@ variable "name" {
   type = string
 }
 
-variable "alert_email" {
-  description = "Where alerts go. Null means no email subscription."
+variable "topic_arn" {
+  description = "SNS topic the alarms send to"
   type        = string
-  default     = null
-  sensitive   = true
 }
 
 variable "alb_arn_suffix" {

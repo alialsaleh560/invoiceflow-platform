@@ -1,18 +1,7 @@
-# --- Where alerts go ---
-resource "aws_sns_topic" "alerts" {
-  name = "${var.name}-alerts"
-}
-
-resource "aws_sns_topic_subscription" "email" {
-  count     = var.alert_email == null ? 0 : 1
-  topic_arn = aws_sns_topic.alerts.arn
-  protocol  = "email"
-  endpoint  = var.alert_email
-}
-
 locals {
-  actions = [aws_sns_topic.alerts.arn]
+  actions = [var.topic_arn]
 }
+
 
 # 1. A job failed for good: something is in the DLQ
 resource "aws_cloudwatch_metric_alarm" "dlq_not_empty" {
