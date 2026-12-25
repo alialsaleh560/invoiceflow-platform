@@ -22,3 +22,19 @@ variable "queue_name" {
 variable "dlq_name" {
   type = string
 }
+# --- For the dashboard ---
+variable "cluster_name" {
+  type = string
+}
+
+variable "api_service_name" {
+  type = string
+}
+
+variable "worker_service_name" {
+  type = string
+}
+
+variable "db_identifier" {
+  type = string
+}

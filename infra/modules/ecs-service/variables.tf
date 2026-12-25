@@ -67,3 +67,25 @@ variable "load_balanced" {
   type        = bool
   default     = false
 }
+# --- Autoscaling (optional: leave max_count null to turn it off) ---
+variable "min_count" {
+  type    = number
+  default = null
+}
+
+variable "max_count" {
+  type    = number
+  default = null
+}
+
+variable "cpu_target" {
+  description = "Keep average CPU around this percent (API)"
+  type        = number
+  default     = null
+}
+
+variable "scale_queue_name" {
+  description = "Scale on this SQS queue's backlog (worker)"
+  type        = string
+  default     = null
+}

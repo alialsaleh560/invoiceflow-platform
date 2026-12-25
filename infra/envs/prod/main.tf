@@ -50,6 +50,10 @@ module "api" {
   container_port        = 8000
   target_group_arn      = module.alb.target_group_arn
   alb_security_group_id = module.alb.alb_security_group_id
+
+  min_count  = 2
+  max_count  = 6
+  cpu_target = 60
 }
 
 data "aws_ecr_repository" "worker" {
@@ -82,6 +86,10 @@ module "worker" {
   }
 
   load_balanced = false
+
+  min_count        = 2
+  max_count        = 10
+  scale_queue_name = module.storage.queue_name
 }
 
 module "database" {
@@ -174,4 +182,9 @@ module "monitoring" {
   target_group_arn_suffix = module.alb.target_group_arn_suffix
   queue_name              = module.storage.queue_name
   dlq_name                = module.storage.dlq_name
+
+  cluster_name        = aws_ecs_cluster.this.name
+  api_service_name    = module.api.service_name
+  worker_service_name = module.worker.service_name
+  db_identifier       = module.database.identifier
 }
