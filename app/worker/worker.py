@@ -25,6 +25,10 @@ MAX_ATTEMPTS = 3  # must match maxReceiveCount on the queue's redrive policy
 
 REQUIRED_COLUMNS = ["invoice_id", "supplier", "date", "amount"]
 
+
+class BadFile(Exception):
+    """The uploaded file itself is wrong. Retrying will never fix it."""
+
 sqs = boto3.client("sqs", region_name=REGION)
 s3 = boto3.client("s3", region_name=REGION)
 secrets = boto3.client("secretsmanager", region_name=REGION)
@@ -49,7 +53,7 @@ def process_csv(text):
     reader = csv.DictReader(io.StringIO(text))
     missing = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
     if missing:
-        raise ValueError(f"missing columns: {', '.join(missing)}")
+        raise BadFile(f"missing columns: {', '.join(missing)}")
 
     valid, invalid, seen = [], [], set()
     for line, row in enumerate(reader, start=2):
@@ -137,7 +141,11 @@ def handle(message):
                 continue
             conn.execute("UPDATE jobs SET status = 'PROCESSING' WHERE id = %s::uuid", (job_id,))
 
-        text = s3.get_object(Bucket=BUCKET, Key=key)["Body"].read().decode("utf-8")
+        raw = s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            raise BadFile("the file is not UTF-8 text. Is it really a CSV?")
         valid, invalid, flagged, totals = process_csv(text)
 
         s3.put_object(
@@ -156,6 +164,7 @@ def handle(message):
 
 
 def mark_failed(message, error):
+    """Mark the message's jobs as FAILED. Returns False if the database could not be updated."""
     try:
         with db() as conn:
             for _, job_id in job_ids_in(message):
@@ -163,8 +172,10 @@ def mark_failed(message, error):
                     "UPDATE jobs SET status = 'FAILED', error = %s, finished_at = now() WHERE id = %s::uuid",
                     (error[:500], job_id),
                 )
+        return True
     except Exception:
         log.exception("could not mark job as failed")
+        return False
 
 
 running = True
@@ -191,7 +202,14 @@ def main():
             try:
                 handle(message)
                 sqs.delete_message(QueueUrl=QUEUE_URL, ReceiptHandle=message["ReceiptHandle"])
+            except BadFile as e:
+                # Permanent: the file is wrong, so retrying can't help. Fail the job now.
+                log.warning("job failed, bad file: %s", e)
+                if mark_failed(message, str(e)):
+                    sqs.delete_message(QueueUrl=QUEUE_URL, ReceiptHandle=message["ReceiptHandle"])
+                # If the database couldn't be updated, keep the message so it is tried again.
             except Exception as e:
+                # Temporary (database down, network error): let SQS retry it.
                 attempts = int(message["Attributes"]["ApproximateReceiveCount"])
                 log.exception("job failed (attempt %s of %s)", attempts, MAX_ATTEMPTS)
                 if attempts >= MAX_ATTEMPTS:

@@ -134,4 +134,123 @@ resource "aws_ecs_service" "this" {
     enable   = true
     rollback = true
   }
+
+  # The autoscaler owns the task count after creation
+  lifecycle {
+    ignore_changes = [desired_count]
+  }
+}
+
+locals {
+  autoscale = var.max_count != null
+}
+
+# --- Who may be scaled, and between which limits ---
+resource "aws_appautoscaling_target" "this" {
+  count              = local.autoscale ? 1 : 0
+  service_namespace  = "ecs"
+  resource_id        = "service/${split("/", var.cluster_arn)[1]}/${aws_ecs_service.this.name}"
+  scalable_dimension = "ecs:service:DesiredCount"
+  min_capacity       = var.min_count
+  max_capacity       = var.max_count
+}
+
+# --- API: keep average CPU near the target ---
+resource "aws_appautoscaling_policy" "cpu" {
+  count              = local.autoscale && var.cpu_target != null ? 1 : 0
+  name               = "${var.name}-cpu"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.this[0].service_namespace
+  resource_id        = aws_appautoscaling_target.this[0].resource_id
+  scalable_dimension = aws_appautoscaling_target.this[0].scalable_dimension
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = var.cpu_target
+    scale_out_cooldown = 60
+    scale_in_cooldown  = 300
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+  }
+}
+
+# --- Worker: add tasks when the queue backs up ---
+resource "aws_appautoscaling_policy" "queue_out" {
+  count              = local.autoscale && var.scale_queue_name != null ? 1 : 0
+  name               = "${var.name}-queue-out"
+  policy_type        = "StepScaling"
+  service_namespace  = aws_appautoscaling_target.this[0].service_namespace
+  resource_id        = aws_appautoscaling_target.this[0].resource_id
+  scalable_dimension = aws_appautoscaling_target.this[0].scalable_dimension
+
+  step_scaling_policy_configuration {
+    adjustment_type         = "ChangeInCapacity"
+    cooldown                = 60
+    metric_aggregation_type = "Maximum"
+
+    # 10 to 100 messages waiting: add 1 task
+    step_adjustment {
+      metric_interval_lower_bound = 0
+      metric_interval_upper_bound = 90
+      scaling_adjustment          = 1
+    }
+    # more than 100 waiting: add 3 tasks
+    step_adjustment {
+      metric_interval_lower_bound = 90
+      scaling_adjustment          = 3
+    }
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "queue_high" {
+  count               = local.autoscale && var.scale_queue_name != null ? 1 : 0
+  alarm_name          = "${var.name}-queue-high"
+  alarm_description   = "Scaling: more than 10 jobs waiting. Adds worker tasks."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = var.scale_queue_name }
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 10
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_appautoscaling_policy.queue_out[0].arn]
+}
+
+# --- Worker: remove a task when the queue has been empty for 15 minutes ---
+resource "aws_appautoscaling_policy" "queue_in" {
+  count              = local.autoscale && var.scale_queue_name != null ? 1 : 0
+  name               = "${var.name}-queue-in"
+  policy_type        = "StepScaling"
+  service_namespace  = aws_appautoscaling_target.this[0].service_namespace
+  resource_id        = aws_appautoscaling_target.this[0].resource_id
+  scalable_dimension = aws_appautoscaling_target.this[0].scalable_dimension
+
+  step_scaling_policy_configuration {
+    adjustment_type         = "ChangeInCapacity"
+    cooldown                = 300
+    metric_aggregation_type = "Maximum"
+
+    step_adjustment {
+      metric_interval_upper_bound = 0
+      scaling_adjustment          = -1
+    }
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "queue_empty" {
+  count               = local.autoscale && var.scale_queue_name != null ? 1 : 0
+  alarm_name          = "${var.name}-queue-empty"
+  alarm_description   = "Scaling: no jobs waiting for 15 minutes. Removes a worker task."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = var.scale_queue_name }
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 15
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_appautoscaling_policy.queue_in[0].arn]
 }
