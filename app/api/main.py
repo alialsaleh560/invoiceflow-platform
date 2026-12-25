@@ -5,6 +5,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 import boto3
+from botocore.config import Config
 import psycopg
 from fastapi import FastAPI, HTTPException
 
@@ -15,7 +16,15 @@ DB_NAME = os.environ.get("DB_NAME", "invoiceflow")
 DB_SECRET_ARN = os.environ.get("DB_SECRET_ARN", "")
 LINK_SECONDS = 600
 
-s3 = boto3.client("s3", region_name=REGION)
+# Sign URLs with the regional endpoint (bucket.s3.<region>.amazonaws.com).
+# The global endpoint answers 307 for new buckets outside us-east-1 for a while,
+# and the redirect breaks the signature, so uploads would fail.
+s3 = boto3.client(
+    "s3",
+    region_name=REGION,
+    endpoint_url=f"https://s3.{REGION}.amazonaws.com",
+    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+)
 secrets = boto3.client("secretsmanager", region_name=REGION)
 
 SCHEMA = """
