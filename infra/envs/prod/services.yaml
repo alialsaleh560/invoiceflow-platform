@@ -1,0 +1,29 @@
+# The services running in prod. Each entry becomes an ECS service.
+# A new service starts in dev's services.yaml, and gets added here in its own
+# pull request once it works there. The fields and the access menu are
+# explained at the top of infra/envs/dev/services.yaml.
+
+api:
+  image: invoiceflow-api
+  public: true
+  port: 8000
+  desired_count: 2
+  min_count: 2
+  max_count: 6
+  cpu_target: 60
+  access:
+    database: true
+    s3_sign_uploads: true
+    s3_sign_reports: true
+
+worker:
+  image: invoiceflow-worker
+  desired_count: 2
+  min_count: 2
+  max_count: 10
+  scale_on: jobs_queue
+  access:
+    database: true
+    consume_jobs: true
+    s3_read_uploads: true
+    s3_write_reports: true
