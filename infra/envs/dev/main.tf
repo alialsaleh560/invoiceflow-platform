@@ -24,66 +24,102 @@ resource "aws_ecs_cluster" "this" {
   name = "invoiceflow-dev"
 }
 
-data "aws_ecr_repository" "api" {
-  name = "invoiceflow-api"
+# --- Services: one entry per service in services.yaml ---
+locals {
+  services = yamldecode(file("${path.module}/services.yaml"))
+
+  # Environment variables the platform hands each service, based on what it may access
+  service_env = {
+    for name, svc in local.services : name => merge(
+      { AWS_REGION = "eu-central-1" },
+      try(svc.access.database, false) ? {
+        DB_HOST       = module.database.address
+        DB_NAME       = module.database.db_name
+        DB_SECRET_ARN = module.database.secret_arn
+      } : {},
+      anytrue([for item in ["s3_sign_uploads", "s3_sign_reports", "s3_read_uploads", "s3_write_reports"] : try(svc.access[item], false)]) ? {
+        BUCKET_NAME = module.storage.bucket_name
+      } : {},
+      try(svc.access.consume_jobs, false) ? {
+        QUEUE_URL = module.storage.queue_url
+      } : {},
+    )
+  }
+
+  public_services = [for name, svc in local.services : name if try(svc.public, false)]
 }
 
-module "api" {
-  source        = "../../modules/ecs-service"
-  name          = "invoiceflow-dev-api"
+# Guardrail until the load balancer can route to several services (next step)
+resource "terraform_data" "guardrails" {
+  lifecycle {
+    precondition {
+      condition     = length(local.public_services) <= 1
+      error_message = "Only one public service is supported for now. Public: ${join(", ", local.public_services)}."
+    }
+  }
+}
+
+data "aws_ecr_repository" "service" {
+  for_each = local.services
+  name     = each.value.image
+}
+
+module "service" {
+  source   = "../../modules/ecs-service"
+  for_each = local.services
+
+  name          = "invoiceflow-dev-${each.key}"
   cluster_arn   = aws_ecs_cluster.this.arn
-  image         = "${data.aws_ecr_repository.api.repository_url}:${var.image_tag}"
-  desired_count = 2
+  image         = "${data.aws_ecr_repository.service[each.key].repository_url}:${var.image_tag}"
+  desired_count = try(each.value.desired_count, 1)
 
   vpc_id     = module.network.vpc_id
   subnet_ids = module.network.private_subnet_ids
 
-  environment = {
-    AWS_REGION    = "eu-central-1"
-    BUCKET_NAME   = module.storage.bucket_name
-    DB_HOST       = module.database.address
-    DB_NAME       = module.database.db_name
-    DB_SECRET_ARN = module.database.secret_arn
-  }
+  environment = local.service_env[each.key]
 
-  load_balanced         = true
-  container_port        = 8000
-  target_group_arn      = module.alb.target_group_arn
-  alb_security_group_id = module.alb.alb_security_group_id
+  load_balanced         = try(each.value.public, false)
+  container_port        = try(each.value.port, null)
+  target_group_arn      = try(each.value.public, false) ? module.alb.target_group_arn : null
+  alb_security_group_id = try(each.value.public, false) ? module.alb.alb_security_group_id : null
 
-  min_count  = 2
-  max_count  = 4
-  cpu_target = 60
+  min_count        = try(each.value.min_count, null)
+  max_count        = try(each.value.max_count, null)
+  cpu_target       = try(each.value.cpu_target, null)
+  scale_queue_name = try(each.value.scale_on, null) == "jobs_queue" ? module.storage.queue_name : null
 }
 
-data "aws_ecr_repository" "worker" {
-  name = "invoiceflow-worker"
+module "access" {
+  source   = "../../modules/service-access"
+  for_each = local.services
+
+  role_name     = module.service[each.key].task_role_name
+  access        = try(each.value.access, {})
+  bucket_arn    = module.storage.bucket_arn
+  queue_arn     = module.storage.queue_arn
+  db_secret_arn = module.database.secret_arn
 }
 
-module "worker" {
-  source        = "../../modules/ecs-service"
-  name          = "invoiceflow-dev-worker"
-  cluster_arn   = aws_ecs_cluster.this.arn
-  image         = "${data.aws_ecr_repository.worker.repository_url}:${var.image_tag}"
-  desired_count = 1
+# The API and the worker used to be written out by hand. These tell OpenTofu
+# they are the same resources under new names, so nothing is destroyed.
+moved {
+  from = module.api
+  to   = module.service["api"]
+}
 
-  vpc_id     = module.network.vpc_id
-  subnet_ids = module.network.private_subnet_ids
+moved {
+  from = module.worker
+  to   = module.service["worker"]
+}
 
-  environment = {
-    AWS_REGION    = "eu-central-1"
-    QUEUE_URL     = module.storage.queue_url
-    BUCKET_NAME   = module.storage.bucket_name
-    DB_HOST       = module.database.address
-    DB_NAME       = module.database.db_name
-    DB_SECRET_ARN = module.database.secret_arn
-  }
+moved {
+  from = aws_iam_role_policy.api_task
+  to   = module.access["api"].aws_iam_role_policy.this[0]
+}
 
-  load_balanced = false
-
-  min_count        = 1
-  max_count        = 5
-  scale_queue_name = module.storage.queue_name
+moved {
+  from = aws_iam_role_policy.worker_task
+  to   = module.access["worker"].aws_iam_role_policy.this[0]
 }
 
 module "storage" {
@@ -99,75 +135,14 @@ module "database" {
   subnet_ids = module.network.private_subnet_ids
 
   allowed_security_groups = {
-    api    = module.api.security_group_id
-    worker = module.worker.security_group_id
+    for name, svc in local.services : name => module.service[name].security_group_id
+    if try(svc.access.database, false)
   }
 
   # -----------Dev only--
   backup_retention_days = 1
   deletion_protection   = false
   skip_final_snapshot   = true
-}
-
-data "aws_iam_policy_document" "api_task" {
-  # Customers upload with URLs the API signs, so the API needs PutObject
-  statement {
-    sid       = "SignUploadUrls"
-    actions   = ["s3:PutObject"]
-    resources = ["${module.storage.bucket_arn}/uploads/*"]
-  }
-
-  # ...and download reports with URLs the API signs
-  statement {
-    sid       = "SignReportUrls"
-    actions   = ["s3:GetObject"]
-    resources = ["${module.storage.bucket_arn}/reports/*"]
-  }
-
-  # Read the database password
-  statement {
-    sid       = "ReadDbSecret"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [module.database.secret_arn]
-  }
-}
-
-resource "aws_iam_role_policy" "api_task" {
-  name   = "app-access"
-  role   = module.api.task_role_name
-  policy = data.aws_iam_policy_document.api_task.json
-}
-
-data "aws_iam_policy_document" "worker_task" {
-  statement {
-    sid       = "ConsumeJobs"
-    actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
-    resources = [module.storage.queue_arn]
-  }
-
-  statement {
-    sid       = "ReadUploads"
-    actions   = ["s3:GetObject"]
-    resources = ["${module.storage.bucket_arn}/uploads/*"]
-  }
-
-  statement {
-    sid       = "WriteReports"
-    actions   = ["s3:PutObject"]
-    resources = ["${module.storage.bucket_arn}/reports/*"]
-  }
-
-  statement {
-    sid       = "ReadDbSecret"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [module.database.secret_arn]
-  }
-}
-
-resource "aws_iam_role_policy" "worker_task" {
-  name   = "app-access"
-  role   = module.worker.task_role_name
-  policy = data.aws_iam_policy_document.worker_task.json
 }
 
 data "aws_sns_topic" "alerts" {
@@ -184,7 +159,7 @@ module "monitoring" {
   dlq_name                = module.storage.dlq_name
 
   cluster_name        = aws_ecs_cluster.this.name
-  api_service_name    = module.api.service_name
-  worker_service_name = module.worker.service_name
+  api_service_name    = module.service["api"].service_name
+  worker_service_name = module.service["worker"].service_name
   db_identifier       = module.database.identifier
 }

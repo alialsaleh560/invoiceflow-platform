@@ -1,0 +1,45 @@
+# The services running in dev. Each entry becomes an ECS service.
+#
+# What a team can set:
+#   image          ECR repository name
+#   public         true = reachable over HTTPS through the load balancer
+#   port           the port the app listens on (public services)
+#   desired_count  tasks at creation
+#   min_count      fewest tasks (autoscaling)
+#   max_count      most tasks (autoscaling)
+#   cpu_target     scale on average CPU, in percent
+#   scale_on       jobs_queue = scale on the jobs queue's backlog
+#   access         permissions, picked from the menu below
+#
+# The access menu:
+#   database          read the database password; allowed through the database's security group
+#   s3_sign_uploads   sign upload URLs for uploads/
+#   s3_sign_reports   sign download URLs for reports/
+#   s3_read_uploads   read files in uploads/
+#   s3_write_reports  write files in reports/
+#   consume_jobs      receive and delete messages on the jobs queue
+
+api:
+  image: invoiceflow-api
+  public: true
+  port: 8000
+  desired_count: 2
+  min_count: 2
+  max_count: 4
+  cpu_target: 60
+  access:
+    database: true
+    s3_sign_uploads: true
+    s3_sign_reports: true
+
+worker:
+  image: invoiceflow-worker
+  desired_count: 1
+  min_count: 1
+  max_count: 5
+  scale_on: jobs_queue
+  access:
+    database: true
+    consume_jobs: true
+    s3_read_uploads: true
+    s3_write_reports: true

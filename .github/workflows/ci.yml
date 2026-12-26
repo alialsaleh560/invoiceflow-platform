@@ -64,6 +64,7 @@ jobs:
           - infra/envs/dev
           - infra/modules/database
           - infra/envs/prod
+          - infra/modules/service-access
     defaults:
       run:
         working-directory: ${{ matrix.dir }}
