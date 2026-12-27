@@ -1,5 +1,5 @@
-output "target_group_arn" {
-  value = aws_lb_target_group.app.arn
+output "target_group_arns" {
+  value = { for name, tg in aws_lb_target_group.service : name => tg.arn }
 }
 
 output "alb_security_group_id" {
@@ -14,6 +14,6 @@ output "alb_arn_suffix" {
   value = aws_lb.this.arn_suffix
 }
 
-output "target_group_arn_suffix" {
-  value = aws_lb_target_group.app.arn_suffix
+output "target_group_arn_suffixes" {
+  value = { for name, tg in aws_lb_target_group.service : name => tg.arn_suffix }
 }
