@@ -46,3 +46,8 @@ worker:
     consume_jobs: true
     s3_read_uploads: true
     s3_write_reports: true
+
+hello:
+  public: true
+  port: 8080
+  desired_count: 1
