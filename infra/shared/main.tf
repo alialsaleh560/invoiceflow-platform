@@ -1,5 +1,7 @@
 locals {
-  repositories = toset(["api", "worker"])
+  # One image repository per service. New services start in dev, so dev's
+  # services.yaml is the full list.
+  repositories = toset(keys(yamldecode(file("${path.module}/../envs/dev/services.yaml"))))
 }
 
 resource "aws_ecr_repository" "this" {
