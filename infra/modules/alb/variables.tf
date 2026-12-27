@@ -14,18 +14,22 @@ variable "public_subnet_ids" {
   type = list(string)
 }
 
-variable "app_port" {
-  type    = number
-  default = 8000
-}
-
-variable "health_check_path" {
-  type    = string
-  default = "/health"
-}
-
 variable "domain_name" {
-  type = string
+  description = "The environment's domain, for example dev.invoiceflow.alialsaleh-cloud.com"
+  type        = string
+}
+
+variable "services" {
+  description = "Public services from services.yaml: name => { port, health_check_path }"
+  type = map(object({
+    port              = number
+    health_check_path = string
+  }))
+}
+
+variable "default_service" {
+  description = "Service that also answers on the bare domain, so old clients keep working"
+  type        = string
 }
 
 variable "zone_id" {

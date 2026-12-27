@@ -18,6 +18,14 @@ module "alb" {
   public_subnet_ids = module.network.public_subnet_ids
   domain_name       = "prod.invoiceflow.alialsaleh-cloud.com"
   zone_id           = data.aws_route53_zone.this.zone_id
+
+  services = {
+    for name in local.public_services : name => {
+      port              = local.services[name].port
+      health_check_path = try(local.services[name].health_check_path, "/health")
+    }
+  }
+  default_service = "api"
 }
 
 resource "aws_ecs_cluster" "this" {
@@ -49,12 +57,12 @@ locals {
   public_services = [for name, svc in local.services : name if try(svc.public, false)]
 }
 
-# Guardrail until the load balancer can route to several services (next step)
+# Guardrails: checked on every plan, so a bad services.yaml fails early with a clear message
 resource "terraform_data" "guardrails" {
   lifecycle {
     precondition {
-      condition     = length(local.public_services) <= 1
-      error_message = "Only one public service is supported for now. Public: ${join(", ", local.public_services)}."
+      condition     = alltrue([for name in local.public_services : try(local.services[name].port, null) != null])
+      error_message = "Every public service needs a port in services.yaml."
     }
   }
 }
@@ -80,7 +88,7 @@ module "service" {
 
   load_balanced         = try(each.value.public, false)
   container_port        = try(each.value.port, null)
-  target_group_arn      = try(each.value.public, false) ? module.alb.target_group_arn : null
+  target_group_arn      = try(each.value.public, false) ? module.alb.target_group_arns[each.key] : null
   alb_security_group_id = try(each.value.public, false) ? module.alb.alb_security_group_id : null
 
   min_count        = try(each.value.min_count, null)
@@ -154,7 +162,7 @@ module "monitoring" {
   name                    = "invoiceflow-prod"
   topic_arn               = data.aws_sns_topic.alerts.arn
   alb_arn_suffix          = module.alb.alb_arn_suffix
-  target_group_arn_suffix = module.alb.target_group_arn_suffix
+  target_group_arn_suffix = module.alb.target_group_arn_suffixes["api"]
   queue_name              = module.storage.queue_name
   dlq_name                = module.storage.dlq_name
 

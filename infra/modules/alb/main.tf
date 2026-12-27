@@ -40,16 +40,19 @@ resource "aws_lb" "this" {
 }
 
 # --- Target group: the list of task IPs + health check ---
-resource "aws_lb_target_group" "app" {
-  name                 = "${var.name}-api"
-  port                 = var.app_port
+# --- One target group per public service ---
+resource "aws_lb_target_group" "service" {
+  for_each = var.services
+
+  name                 = "${var.name}-${each.key}"
+  port                 = each.value.port
   protocol             = "HTTP"
   vpc_id               = var.vpc_id
   target_type          = "ip"
   deregistration_delay = 30
 
   health_check {
-    path                = var.health_check_path
+    path                = each.value.health_check_path
     matcher             = "200"
     interval            = 15
     healthy_threshold   = 2
@@ -57,30 +60,38 @@ resource "aws_lb_target_group" "app" {
   }
 }
 
-# --- Certificate (ACM) with DNS validation ---
+# The API's target group used to be the only one. Same resource, new address.
+moved {
+  from = aws_lb_target_group.app
+  to   = aws_lb_target_group.service["api"]
+}
+
+# --- Certificate: the bare domain plus a wildcard for every service ---
 resource "aws_acm_certificate" "this" {
-  domain_name       = var.domain_name
-  validation_method = "DNS"
+  domain_name               = var.domain_name
+  subject_alternative_names = ["*.${var.domain_name}"]
+  validation_method         = "DNS"
 
   lifecycle {
     create_before_destroy = true
   }
 }
 
-# The CNAME record ACM asks for, to prove we own the domain
+# ACM asks for the same CNAME for a domain and its wildcard, so the two
+# requests are grouped under the bare name and the record is created once.
 resource "aws_route53_record" "cert_validation" {
   for_each = {
-    for o in aws_acm_certificate.this.domain_validation_options : o.domain_name => {
+    for o in aws_acm_certificate.this.domain_validation_options : trimprefix(o.domain_name, "*.") => {
       name   = o.resource_record_name
       type   = o.resource_record_type
       record = o.resource_record_value
-    }
+    }...
   }
 
   zone_id         = var.zone_id
-  name            = each.value.name
-  type            = each.value.type
-  records         = [each.value.record]
+  name            = each.value[0].name
+  type            = each.value[0].type
+  records         = [each.value[0].record]
   ttl             = 60
   allow_overwrite = true
 }
@@ -108,7 +119,9 @@ resource "aws_lb_listener" "http" {
   }
 }
 
-# Port 443: decrypt HTTPS and forward to the tasks
+# Port 443: decrypt HTTPS, then the rules below pick the service by hostname.
+# A hostname no service owns gets a 404, so typos are noticed instead of
+# silently reaching some service.
 resource "aws_lb_listener" "https" {
   load_balancer_arn = aws_lb.this.arn
   port              = 443
@@ -117,15 +130,60 @@ resource "aws_lb_listener" "https" {
   certificate_arn   = aws_acm_certificate_validation.this.certificate_arn
 
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.app.arn
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "Not found"
+      status_code  = "404"
+    }
   }
 }
 
-# --- DNS: dev.invoiceflow.alialsaleh-cloud.com -> ALB ---
+# One rule per public service: <service>.<domain> goes to that service.
+# The default service also answers on the bare domain.
+resource "aws_lb_listener_rule" "service" {
+  for_each     = var.services
+  listener_arn = aws_lb_listener.https.arn
+
+  # Priorities must be unique. Deriving one from the service name keeps it
+  # stable when other services are added or removed.
+  priority = parseint(substr(sha1(each.key), 0, 4), 16) % 40000 + 1
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.service[each.key].arn
+  }
+
+  condition {
+    host_header {
+      values = concat(
+        ["${each.key}.${var.domain_name}"],
+        each.key == var.default_service ? [var.domain_name] : [],
+      )
+    }
+  }
+}
+
+# --- DNS ---
+# The bare domain, kept for old clients
 resource "aws_route53_record" "app" {
   zone_id = var.zone_id
   name    = var.domain_name
+  type    = "A"
+
+  alias {
+    name                   = aws_lb.this.dns_name
+    zone_id                = aws_lb.this.zone_id
+    evaluate_target_health = true
+  }
+}
+
+# One name per public service: api.dev.invoiceflow..., notifier.dev.invoiceflow...
+resource "aws_route53_record" "service" {
+  for_each = var.services
+
+  zone_id = var.zone_id
+  name    = "${each.key}.${var.domain_name}"
   type    = "A"
 
   alias {
