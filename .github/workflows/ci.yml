@@ -23,8 +23,15 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      services: ${{ steps.services.outputs.list }}
     steps:
       - uses: actions/checkout@v4
+
+      # The services to build come from services.yaml, as a JSON list like ["api","worker"]
+      - name: List services
+        id: services
+        run: echo "list=$(yq -o=json -I=0 'keys' infra/envs/dev/services.yaml)" >> "$GITHUB_OUTPUT"
+
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -284,7 +291,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        app: [api, worker]
+        app: ${{ fromJSON(needs.changes.outputs.services) }}
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.app }}
@@ -313,12 +320,12 @@ jobs:
 
   publish-images:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: apply-shared
+    needs: [changes, apply-shared]
     runs-on: ubuntu-latest
     environment: shared
     strategy:
       matrix:
-        app: [api, worker]
+        app: ${{ fromJSON(needs.changes.outputs.services) }}
     steps:
       - uses: actions/checkout@v4
 

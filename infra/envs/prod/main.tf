@@ -69,7 +69,7 @@ resource "terraform_data" "guardrails" {
 
 data "aws_ecr_repository" "service" {
   for_each = local.services
-  name     = each.value.image
+  name     = "invoiceflow-${each.key}"
 }
 
 module "service" {

@@ -4,7 +4,6 @@
 # explained at the top of infra/envs/dev/services.yaml.
 
 api:
-  image: invoiceflow-api
   public: true
   port: 8000
   desired_count: 2
@@ -17,7 +16,6 @@ api:
     s3_sign_reports: true
 
 worker:
-  image: invoiceflow-worker
   desired_count: 2
   min_count: 2
   max_count: 10
