@@ -67,9 +67,14 @@ resource "terraform_data" "guardrails" {
   }
 }
 
-data "aws_ecr_repository" "service" {
-  for_each = local.services
-  name     = "invoiceflow-${each.key}"
+# The image address is predictable, so it is built instead of looked up.
+# A lookup would fail in a pull request's plan for a brand-new service,
+# because its repository is only created when infra/shared is applied.
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
+locals {
+  registry = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${data.aws_region.current.name}.amazonaws.com"
 }
 
 module "service" {
@@ -78,7 +83,7 @@ module "service" {
 
   name          = "invoiceflow-dev-${each.key}"
   cluster_arn   = aws_ecs_cluster.this.arn
-  image         = "${data.aws_ecr_repository.service[each.key].repository_url}:${var.image_tag}"
+  image         = "${local.registry}/invoiceflow-${each.key}:${var.image_tag}"
   desired_count = try(each.value.desired_count, 1)
 
   vpc_id     = module.network.vpc_id
