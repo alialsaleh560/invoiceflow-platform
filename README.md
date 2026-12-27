@@ -63,8 +63,9 @@ A diagram will be added. What runs in dev today:
 - bootstrap/github-oidc: the two IAM roles GitHub Actions uses (plan and apply). Applied by hand only.
 - infra/shared: things every environment uses. The ECR repositories and the Route 53 zone.
 - infra/envs/dev: the dev environment, built only from modules.
-- infra/modules: network, alb and ecs-service.
-- app/api and app/worker: the two Python apps with their Dockerfiles.
+- infra/modules: network, alb, ecs-service, database, storage, queue, monitoring and service-access.
+- infra/envs/<env>/services.yaml: the list of services in each environment.
+- app/<name>: one folder per service with its code and Dockerfile (api, worker, and the hello demo).
 - docs: conventions and notes.
 
 ## Pipeline
@@ -75,15 +76,34 @@ On a merge to main: apply shared, then build and push both images to ECR, then a
 
 A separate workflow destroys dev on demand. I run it at the end of every working session.
 
+## Adding a service
+
+A team adds a service by writing one entry in infra/envs/<env>/services.yaml and putting its code and Dockerfile in app/<name>. They don't write any Terraform. For example:
+
+```yaml
+hello:
+  public: true
+  port: 8080
+  desired_count: 1
+```
+
+From that entry the platform creates the ECR repository invoiceflow-hello, adds the service to the CI build, and runs it on ECS as invoiceflow-dev-hello with its own IAM roles, security group and log group. A public service also gets a target group, a listener rule on the shared load balancer and the DNS name hello.dev.invoiceflow.alialsaleh-cloud.com. The wildcard certificate already covers that name.
+
+Permissions are picked from a short menu (database, s3_sign_uploads, consume_jobs and a few others) listed at the top of services.yaml. Each item maps to one least-privilege policy that the platform owns, so a team never writes IAM or security group rules. Autoscaling works the same way: min_count, max_count, cpu_target, or scale_on: jobs_queue.
+
+I tested this by acting as a new developer and adding the hello service above. From opening the pull request to the service answering over HTTPS took 7 minutes, including my approvals. The plan showed 12 resources to add and nothing to change for the api and worker.
+
+Every service shares the VPC, the cluster, the load balancer, the certificate and the DNS zone, and gets its own tasks, roles, security group and logs. Services are told apart by hostname on port 443, not by port.
+
 ## Plan
 
 - Phase 1, foundation: repo, CI, network, ECR, domain. Done.
 - Phase 2, containerize the API and worker, build and push from CI. Done.
 - Phase 3, the alb and ecs-service modules, the API running in dev over HTTPS. Done.
 - Phase 4, data: RDS, Secrets Manager, S3, SQS, and the worker. Done.
-- Phase 5, app CI/CD with approval and rollback, and the prod environment. In progress.
-- Phase 6, operations: dashboard, alarms, runbook, failure test.
-- Phase 7, security fixes, cost breakdown, decision records, demo.
+- Phase 5, app CI/CD with approval and rollback, and the prod environment. Done.
+- Phase 6, operations: dashboard, alarms, autoscaling, runbook, failure test. Done.
+- Phase 7, the services.yaml golden path (done), decision records (done), security fixes, cost breakdown, demo. In progress.
 - Phase 8, read PDF and photo invoices with Amazon Textract (AnalyzeExpense), feeding the same validation and anomaly checks as CSV uploads.
 
 ## Decisions
@@ -113,6 +133,7 @@ Short notes on why things were chosen. The bigger ones have full records in [doc
 - Each image push left two extra untagged entries in ECR, and scan on push found nothing to scan. Newer Docker versions push an image index with a provenance attestation. The tag sat on the index, so the scan couldn't find the image, and my "delete untagged images after 7 days" rule could have deleted the real layers. Building with --provenance=false fixed both.
 - docker login to ECR returned 400 Bad Request. Windows PowerShell 5.1 changes text piped into another program. Running the same pipe through cmd worked.
 - The API returned 503 in dev because every task failed its health check with a 500. The logs showed an error inside FastAPI's code, not mine. I pulled the exact image from ECR, got the same 500 on my laptop, and compared pip freeze between my local image and the ECR image. One package differed: opentelemetry-api, an indirect dependency of FastAPI, which had a breaking release between my local build and the CI build. My local build cache had kept the old version. I pinned the whole dependency tree from the image that worked and deployed the new image.
+- The pull request for a brand-new service would have failed to plan. I caught it with tofu console before opening the PR. Dev looked up each service's ECR repository with a data source, and the new repository only gets created when infra/shared is applied after the merge. The repository address follows a fixed pattern, so I now build it from the account, the region and the service name instead of looking it up.
 
 ## Cost
 
