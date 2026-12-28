@@ -1,7 +1,9 @@
 locals {
-  # One image repository per service. New services start in dev, so dev's
-  # services.yaml is the full list.
-  repositories = toset(keys(yamldecode(file("${path.module}/../envs/dev/services.yaml"))))
+  # One image repository per service that runs in dev or prod. Reading both
+  # files means removing a service from dev can't delete images prod still runs.
+  dev_services  = keys(yamldecode(file("${path.module}/../envs/dev/services.yaml")))
+  prod_services = keys(yamldecode(file("${path.module}/../envs/prod/services.yaml")))
+  repositories  = toset(concat(local.dev_services, local.prod_services))
 }
 
 resource "aws_ecr_repository" "this" {
@@ -9,7 +11,14 @@ resource "aws_ecr_repository" "this" {
 
   name                 = "invoiceflow-${each.key}"
   image_tag_mutability = "IMMUTABLE"
-  force_delete         = true
+
+  # A retired service keeps its repository and images (its rollback history).
+  # When a name disappears from both services.yaml files, OpenTofu forgets the
+  # repository instead of deleting it. Bringing the service back needs an
+  # import block. No force_delete, so even a manual delete stops if images exist.
+  lifecycle {
+    destroy = false
+  }
 
   image_scanning_configuration {
     scan_on_push = true
@@ -24,6 +33,11 @@ resource "aws_route53_zone" "invoiceflow" {
 resource "aws_ecr_lifecycle_policy" "this" {
   for_each   = aws_ecr_repository.this
   repository = each.value.name
+
+  # Kept with the repository, so a retired service's old images still expire.
+  lifecycle {
+    destroy = false
+  }
 
   policy = jsonencode({
     rules = [

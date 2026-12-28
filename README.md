@@ -95,6 +95,8 @@ I tested this by acting as a new developer and adding the hello service above. F
 
 Every service shares the VPC, the cluster, the load balancer, the certificate and the DNS zone, and gets its own tasks, roles, security group and logs. Services are told apart by hostname on port 443, not by port.
 
+To retire a service, remove its entry. The environment deletes the service and everything that belongs to it, but its ECR repository and images are kept as rollback history. A repository only stops being managed once the service is gone from both dev and prod. Bringing a retired service back needs an import block for its repository.
+
 ## Plan
 
 - Phase 1, foundation: repo, CI, network, ECR, domain. Done.
@@ -134,6 +136,7 @@ Short notes on why things were chosen. The bigger ones have full records in [doc
 - docker login to ECR returned 400 Bad Request. Windows PowerShell 5.1 changes text piped into another program. Running the same pipe through cmd worked.
 - The API returned 503 in dev because every task failed its health check with a 500. The logs showed an error inside FastAPI's code, not mine. I pulled the exact image from ECR, got the same 500 on my laptop, and compared pip freeze between my local image and the ECR image. One package differed: opentelemetry-api, an indirect dependency of FastAPI, which had a breaking release between my local build and the CI build. My local build cache had kept the old version. I pinned the whole dependency tree from the image that worked and deployed the new image.
 - The pull request for a brand-new service would have failed to plan. I caught it with tofu console before opening the PR. Dev looked up each service's ECR repository with a data source, and the new repository only gets created when infra/shared is applied after the merge. The repository address follows a fixed pattern, so I now build it from the account, the region and the service name instead of looking it up.
+- Removing a service from dev's services.yaml would have deleted its ECR repository and every image in it, even if prod was still running that service, because shared built the repository list from dev only and had force_delete on. Shared and CI now read both files, and the repositories are set to be forgotten instead of deleted.
 
 ## Cost
 
