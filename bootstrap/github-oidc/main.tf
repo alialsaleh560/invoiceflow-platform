@@ -28,6 +28,7 @@ data "aws_caller_identity" "current" {}
 
 locals {
   account_id = data.aws_caller_identity.current.account_id
+  region     = "eu-central-1"
   gh_repo    = "repo:alialsaleh560@211395474/invoiceflow-platform@1479745825"
 }
 
@@ -113,7 +114,8 @@ resource "aws_iam_role_policy" "apply_iam" {
           "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy",
           "iam:AttachRolePolicy", "iam:DetachRolePolicy",
           "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
-          "iam:ListInstanceProfilesForRole", "iam:PassRole"
+          "iam:ListInstanceProfilesForRole", "iam:PassRole",
+          "iam:PutRolePermissionsBoundary"
         ]
         Resource = [
           "arn:aws:iam::${local.account_id}:role/invoiceflow-dev-*",
@@ -130,6 +132,74 @@ resource "aws_iam_role_policy" "apply_iam" {
         Action   = "iam:*"
         Resource = "arn:aws:iam::${local.account_id}:role/invoiceflow-github-*"
       }
+    ]
+  })
+}
+
+# ---------- The ceiling for every role the pipeline creates ----------
+# A permissions boundary is the most a role can ever do, whatever policies are
+# attached to it. What a role can really do is what its policies allow AND what
+# this boundary allows. Only the overlap counts.
+#
+# It lives here, in the bootstrap, so the pipeline can't raise its own ceiling.
+# A new AWS service for the apps (for example Textract) means a change here first,
+# applied by hand.
+resource "aws_iam_policy" "workload_boundary" {
+  name        = "invoiceflow-workload-boundary"
+  description = "The most any invoiceflow app role can do, whatever is attached to it"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "EcrLogin"
+        Effect   = "Allow"
+        Action   = "ecr:GetAuthorizationToken"
+        Resource = "*" # this action has no resource to scope to
+      },
+      {
+        Sid    = "PullProjectImages"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:BatchGetImage",
+        ]
+        Resource = "arn:aws:ecr:${local.region}:${local.account_id}:repository/invoiceflow-*"
+      },
+      {
+        Sid      = "WriteProjectLogs"
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/ecs/invoiceflow-*:*"
+      },
+      {
+        Sid      = "ProjectFiles"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = "arn:aws:s3:::invoiceflow-*-files-${local.account_id}/*"
+      },
+      {
+        Sid      = "ProjectQueues"
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
+        Resource = "arn:aws:sqs:${local.region}:${local.account_id}:invoiceflow-*"
+      },
+      {
+        Sid      = "DatabasePassword"
+        Effect   = "Allow"
+        Action   = "secretsmanager:GetSecretValue"
+        Resource = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:rds!*"
+      },
+      {
+        Sid      = "DecryptThroughSecretsManager"
+        Effect   = "Allow"
+        Action   = "kms:Decrypt"
+        Resource = "arn:aws:kms:${local.region}:${local.account_id}:key/*"
+        Condition = {
+          StringEquals = { "kms:ViaService" = "secretsmanager.${local.region}.amazonaws.com" }
+        }
+      },
     ]
   })
 }
