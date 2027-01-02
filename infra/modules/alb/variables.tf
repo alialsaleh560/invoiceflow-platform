@@ -35,3 +35,9 @@ variable "default_service" {
 variable "zone_id" {
   type = string
 }
+
+variable "deletion_protection" {
+  description = "Stop the load balancer from being deleted. On in prod, off in dev."
+  type        = bool
+  default     = false
+}
