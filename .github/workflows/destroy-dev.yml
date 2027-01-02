@@ -14,7 +14,7 @@ permissions:
 env:
   TOFU_VERSION: 1.13.1
   AWS_REGION: eu-central-1
-  TF_VAR_image_tag: unused
+  TF_VAR_image_tags: "{}"
 
 jobs:
   destroy:
