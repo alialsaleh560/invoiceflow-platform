@@ -52,5 +52,5 @@ jobs:
             exit 0
           fi
           echo "Resources in state: $(echo "$resources" | wc -l)"
-          tofu apply -auto-approve -input=false -lock-timeout=60s -target=module.database -target=module.storage
+          tofu apply -auto-approve -input=false -lock-timeout=60s -target=module.database -target=module.storage -target=module.alb
           tofu destroy -auto-approve -input=false -lock-timeout=60s

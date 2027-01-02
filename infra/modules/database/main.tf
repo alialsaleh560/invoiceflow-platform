@@ -21,6 +21,13 @@ resource "aws_vpc_security_group_ingress_rule" "from_apps" {
   description                  = "PostgreSQL from ${each.key}"
 }
 
+# RDS would create this log group itself, with no expiry, and leave it behind
+# when the database is deleted. Creating it here sets a retention and removes it with dev.
+resource "aws_cloudwatch_log_group" "postgresql" {
+  name              = "/aws/rds/instance/${var.name}/postgresql"
+  retention_in_days = 14
+}
+
 # --- The database ---
 resource "aws_db_instance" "this" {
   identifier     = var.name
@@ -47,4 +54,9 @@ resource "aws_db_instance" "this" {
   final_snapshot_identifier  = var.skip_final_snapshot ? null : "${var.name}-final"
   auto_minor_version_upgrade = true
   apply_immediately          = true
+
+  copy_tags_to_snapshot           = true
+  enabled_cloudwatch_logs_exports = ["postgresql"]
+
+  depends_on = [aws_cloudwatch_log_group.postgresql]
 }

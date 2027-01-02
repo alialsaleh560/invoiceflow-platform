@@ -1,0 +1,40 @@
+# Checkov findings I accept on purpose, each with its reason.
+# CI fails on anything not listed here. Keep this list short: a skip here
+# applies to every resource in the repo, including future ones.
+framework:
+  - terraform
+skip-check:
+  # Set per environment: prod turns these on, dev keeps them off so it can be destroyed every session
+  - CKV_AWS_150 # ALB deletion protection
+  - CKV_AWS_293 # RDS deletion protection
+  - CKV_AWS_157 # RDS Multi-AZ
+
+  # Cost: worth it for a real product, not for a project that is up a few hours a week
+  - CKV2_AWS_28 # WAF on the ALB
+  - CKV_AWS_91  # ALB access logs
+  - CKV_AWS_18  # S3 access logs
+  - CKV_AWS_144 # S3 cross-region replication
+  - CKV_AWS_353 # RDS Performance Insights
+  - CKV_AWS_118 # RDS enhanced monitoring
+  - CKV_AWS_65  # ECS Container Insights
+  - CKV2_AWS_39 # Route 53 query logging
+
+  # Encryption with AWS-managed keys is already on; customer-managed KMS keys add cost and key management for no real gain here
+  - CKV_AWS_136 # ECR
+  - CKV_AWS_145 # S3
+  - CKV_AWS_158 # CloudWatch log groups
+  - CKV_AWS_26  # SNS topic
+
+  # Design choices
+  - CKV_AWS_260 # Port 80 is open only to redirect to HTTPS
+  - CKV_AWS_378 # HTTP from the ALB to tasks: TLS ends at the ALB, tasks only accept the ALB's security group (decision 0010)
+  - CKV_AWS_21  # No S3 versioning: uploads and reports are recreated by a new job, and dev is destroyed every session
+  - CKV_AWS_338 # 14 days of logs is enough for this project; a year costs money for data nobody reads
+  - CKV_AWS_161 # IAM database auth: the password is in Secrets Manager and the database is private
+  - CKV2_AWS_30 # Query logging would log every SQL statement; PostgreSQL error logs are exported instead
+  - CKV2_AWS_38 # DNSSEC needs a KMS key and DS records in the parent domain; not worth it for a demo zone
+  - CKV_AWS_394 # Availability zones are picked by name, which is fine in one account
+  - CKV_TF_1    # The VPC module is pinned to an exact registry version, not a commit hash
+
+  # TEMPORARY: the apply role can manage invoiceflow-* roles. Fix next: a permissions boundary.
+  - CKV_AWS_289

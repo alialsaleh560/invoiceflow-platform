@@ -11,6 +11,7 @@ resource "aws_vpc_security_group_ingress_rule" "https" {
   from_port         = 443
   to_port           = 443
   ip_protocol       = "tcp"
+  description       = "HTTPS from the internet"
 }
 
 # Port 80 is only open to redirect people to HTTPS
@@ -20,6 +21,7 @@ resource "aws_vpc_security_group_ingress_rule" "http" {
   from_port         = 80
   to_port           = 80
   ip_protocol       = "tcp"
+  description       = "HTTP from the internet, only redirected to HTTPS"
 }
 
 # The ALB only needs to reach targets inside our VPC
@@ -27,6 +29,7 @@ resource "aws_vpc_security_group_egress_rule" "to_vpc" {
   security_group_id = aws_security_group.alb.id
   cidr_ipv4         = var.vpc_cidr
   ip_protocol       = "-1"
+  description       = "To targets inside the VPC"
 }
 
 # --- The load balancer ---
@@ -37,6 +40,7 @@ resource "aws_lb" "this" {
   security_groups            = [aws_security_group.alb.id]
   subnets                    = var.public_subnet_ids
   drop_invalid_header_fields = true
+  enable_deletion_protection = var.deletion_protection
 }
 
 # --- Target group: the list of task IPs + health check ---

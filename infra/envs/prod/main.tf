@@ -19,6 +19,8 @@ module "alb" {
   domain_name       = "prod.invoiceflow.alialsaleh-cloud.com"
   zone_id           = data.aws_route53_zone.this.zone_id
 
+  deletion_protection = !var.allow_destroy
+
   services = {
     for name in local.public_services : name => {
       port              = local.services[name].port

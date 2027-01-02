@@ -99,15 +99,19 @@ jobs:
       - name: Install Checkov
         run: pip install checkov
 
-      - name: Scan Terraform with Checkov (report only for now)
+      # Fails the build on any finding not accepted in .checkov.yaml
+      - name: Scan Terraform with Checkov
         run: |
-          checkov --directory . --framework terraform --compact --quiet --soft-fail | tee checkov.txt
+          status=0
+          checkov --directory . --config-file .checkov.yaml --compact --quiet > checkov.txt || status=$?
+          cat checkov.txt
           {
             echo "## Checkov findings"
             echo '```'
             cat checkov.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
 
   plan:
     if: github.event_name == 'pull_request'
