@@ -105,7 +105,7 @@ To retire a service, remove its entry. The environment deletes the service and e
 - Phase 4, data: RDS, Secrets Manager, S3, SQS, and the worker. Done.
 - Phase 5, app CI/CD with approval and rollback, and the prod environment. Done.
 - Phase 6, operations: dashboard, alarms, autoscaling, runbook, failure test. Done.
-- Phase 7, the services.yaml golden path (done), decision records (done), security fixes, cost breakdown, demo. In progress.
+- Phase 7, the services.yaml golden path (done), decision records (done), security fixes, database migrations as their own pipeline step instead of CREATE TABLE at API startup, cost breakdown, demo. In progress.
 - Phase 8, read PDF and photo invoices with Amazon Textract (AnalyzeExpense), feeding the same validation and anomaly checks as CSV uploads.
 
 ## Decisions

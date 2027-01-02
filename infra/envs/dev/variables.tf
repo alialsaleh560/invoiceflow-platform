@@ -1,6 +1,7 @@
-variable "image_tag" {
-  description = "Commit SHA of the images to deploy. Set by the pipeline."
-  type        = string
+variable "image_tags" {
+  description = "Image tag per service: the last commit that changed app/<name>. Set by the pipeline."
+  type        = map(string)
+  default     = {}
 }
 
 variable "alert_email" {

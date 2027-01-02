@@ -1,6 +1,6 @@
 # 0008 Tag images with the commit SHA, build them once and promote them
 
-Status: accepted, December 2026
+Status: replaced by 0017 (the tag is now the last commit that changed the service, not the merge commit)
 
 ## Context
 

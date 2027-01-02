@@ -64,6 +64,11 @@ resource "terraform_data" "guardrails" {
       condition     = alltrue([for name in local.public_services : try(local.services[name].port, null) != null])
       error_message = "Every public service needs a port in services.yaml."
     }
+    # An empty map is only expected from the destroy workflows
+    precondition {
+      condition     = length(var.image_tags) == 0 || alltrue([for name in keys(local.services) : contains(keys(var.image_tags), name)])
+      error_message = "The pipeline must pass an image tag for every service in services.yaml."
+    }
   }
 }
 
@@ -83,7 +88,7 @@ module "service" {
 
   name          = "invoiceflow-dev-${each.key}"
   cluster_arn   = aws_ecs_cluster.this.arn
-  image         = "${local.registry}/invoiceflow-${each.key}:${var.image_tag}"
+  image         = "${local.registry}/invoiceflow-${each.key}:${try(var.image_tags[each.key], "none")}"
   desired_count = try(each.value.desired_count, 1)
 
   vpc_id     = module.network.vpc_id

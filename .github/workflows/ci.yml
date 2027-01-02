@@ -13,7 +13,6 @@ permissions:
 env:
   TOFU_VERSION: 1.13.1
   AWS_REGION: eu-central-1
-  TF_VAR_image_tag: ${{ github.sha }}
   TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
 
 jobs:
@@ -24,13 +23,37 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       services: ${{ steps.services.outputs.list }}
+      tags: ${{ steps.tags.outputs.map }}
     steps:
+      # Full history, so git log can find the last commit that changed each service
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # The services to build: every service in dev or prod, as a JSON list like ["api","worker"]
       - name: List services
         id: services
         run: echo "list=$(yq ea -o=json -I=0 '. as $f ireduce ({}; . * $f) | keys' infra/envs/dev/services.yaml infra/envs/prod/services.yaml)" >> "$GITHUB_OUTPUT"
+
+      # Each service's image tag is the last commit that changed app/<name>.
+      # Unchanged code keeps its tag, so it is not rebuilt or redeployed,
+      # and the tag still tells us exactly which commit is running.
+      - name: Image tag per service
+        id: tags
+        env:
+          SERVICES: ${{ steps.services.outputs.list }}
+        run: |
+          map='{}'
+          for svc in $(echo "$SERVICES" | jq -r '.[]'); do
+            tag=$(git log -1 --format=%H -- "app/$svc")
+            if [[ -z "$tag" ]]; then
+              echo "app/$svc has no commits. Every service in services.yaml needs a folder in app/."
+              exit 1
+            fi
+            echo "$svc -> $tag"
+            map=$(echo "$map" | jq -c --arg s "$svc" --arg t "$tag" '. + {($s): $t}')
+          done
+          echo "map=$map" >> "$GITHUB_OUTPUT"
 
       - uses: dorny/paths-filter@v3
         id: filter
@@ -115,8 +138,10 @@ jobs:
 
   plan:
     if: github.event_name == 'pull_request'
-    needs: [fmt, validate]
+    needs: [changes, fmt, validate]
     runs-on: ubuntu-latest
+    env:
+      TF_VAR_image_tags: ${{ needs.changes.outputs.tags }}
     strategy:
       fail-fast: false
       matrix:
@@ -192,9 +217,11 @@ jobs:
 
   apply-dev:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [fmt, validate,publish-images]
+    needs: [changes, fmt, validate, publish-images]
     runs-on: ubuntu-latest
     environment: dev
+    env:
+      TF_VAR_image_tags: ${{ needs.changes.outputs.tags }}
     concurrency: apply-dev
     defaults:
       run:
@@ -221,29 +248,16 @@ jobs:
       - name: Apply
         run: tofu apply -input=false -lock-timeout=60s tfplan
 
-      - name: Verify dev runs this commit
-        run: |
-          aws ecs wait services-stable --cluster invoiceflow-dev \
-            --services invoiceflow-dev-api invoiceflow-dev-worker
-          for svc in invoiceflow-dev-api invoiceflow-dev-worker; do
-            td=$(aws ecs describe-services --cluster invoiceflow-dev --services "$svc" \
-                   --query "services[0].taskDefinition" --output text)
-            img=$(aws ecs describe-task-definition --task-definition "$td" \
-                   --query "taskDefinition.containerDefinitions[0].image" --output text)
-            echo "$svc runs $img"
-            if [[ "$img" != *":${{ github.sha }}" ]]; then
-              echo "$svc is not running this commit. Did the deployment roll back?"
-              exit 1
-            fi
-          done
-            curl -fsS --max-time 10 --retry 12 --retry-delay 10 --retry-all-errors \
-            https://dev.invoiceflow.alialsaleh-cloud.com/health
+      - name: Verify dev runs the expected images
+        run: bash ../../../scripts/verify-deploy.sh dev
           
   apply-prod:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [apply-dev]
+    needs: [changes, apply-dev]
     runs-on: ubuntu-latest
     environment: prod
+    env:
+      TF_VAR_image_tags: ${{ needs.changes.outputs.tags }}
     concurrency: apply-prod
     defaults:
       run:
@@ -270,23 +284,8 @@ jobs:
       - name: Apply
         run: tofu apply -input=false -lock-timeout=60s tfplan
 
-      - name: Verify prod runs this commit
-        run: |
-          aws ecs wait services-stable --cluster invoiceflow-prod \
-            --services invoiceflow-prod-api invoiceflow-prod-worker
-          for svc in invoiceflow-prod-api invoiceflow-prod-worker; do
-            td=$(aws ecs describe-services --cluster invoiceflow-prod --services "$svc" \
-                   --query "services[0].taskDefinition" --output text)
-            img=$(aws ecs describe-task-definition --task-definition "$td" \
-                   --query "taskDefinition.containerDefinitions[0].image" --output text)
-            echo "$svc runs $img"
-            if [[ "$img" != *":${{ github.sha }}" ]]; then
-              echo "$svc is not running this commit. Did the deployment roll back?"
-              exit 1
-            fi
-          done
-          curl -fsS --max-time 10 --retry 12 --retry-delay 10 --retry-all-errors \
-            https://prod.invoiceflow.alialsaleh-cloud.com/health
+      - name: Verify prod runs the expected images
+        run: bash ../../../scripts/verify-deploy.sh prod
 
 
   build-images:
@@ -341,15 +340,17 @@ jobs:
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      # Tags are immutable, so a re-run of the same commit can't push again.
-      # If this commit's image is already in ECR, it is the one we want: skip.
+      # Tags are immutable. If this service's code hasn't changed since its
+      # image was built, the tag already exists and that image is the one we want.
       - name: Check if the image already exists
         id: exists
+        env:
+          TAG: ${{ fromJSON(needs.changes.outputs.tags)[matrix.app] }}
         run: |
           if aws ecr describe-images --repository-name "invoiceflow-${{ matrix.app }}" \
-               --image-ids imageTag="${{ github.sha }}" > /dev/null 2>&1; then
+               --image-ids imageTag="$TAG" > /dev/null 2>&1; then
             echo "found=true" >> "$GITHUB_OUTPUT"
-            echo "invoiceflow-${{ matrix.app }}:${{ github.sha }} already exists, skipping the build"
+            echo "invoiceflow-${{ matrix.app }}:$TAG already exists, skipping the build"
           else
             echo "found=false" >> "$GITHUB_OUTPUT"
           fi
@@ -357,7 +358,7 @@ jobs:
       - name: Build and push ${{ matrix.app }}
         if: steps.exists.outputs.found == 'false'
         env:
-          IMAGE: ${{ steps.ecr.outputs.registry }}/invoiceflow-${{ matrix.app }}:${{ github.sha }}
+          IMAGE: ${{ steps.ecr.outputs.registry }}/invoiceflow-${{ matrix.app }}:${{ fromJSON(needs.changes.outputs.tags)[matrix.app] }}
         run: |
           docker build --provenance=false -t "$IMAGE" app/${{ matrix.app }}
           docker push "$IMAGE"
