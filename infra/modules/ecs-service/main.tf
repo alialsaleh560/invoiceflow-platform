@@ -17,8 +17,9 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
 
 # --- Execution role: used by ECS to pull the image and write logs ---
 resource "aws_iam_role" "execution" {
-  name               = "${var.name}-execution"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name}-execution"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
+  permissions_boundary = var.permissions_boundary
 }
 
 resource "aws_iam_role_policy_attachment" "execution" {
@@ -29,8 +30,9 @@ resource "aws_iam_role_policy_attachment" "execution" {
 # --- Task role: used by OUR code inside the container ---
 # Empty for now: S3 and SQS permissions come in Phase 4
 resource "aws_iam_role" "task" {
-  name               = "${var.name}-task"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name}-task"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
+  permissions_boundary = var.permissions_boundary
 }
 
 data "aws_region" "current" {}
