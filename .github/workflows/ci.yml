@@ -337,7 +337,21 @@ jobs:
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
+      # Tags are immutable, so a re-run of the same commit can't push again.
+      # If this commit's image is already in ECR, it is the one we want: skip.
+      - name: Check if the image already exists
+        id: exists
+        run: |
+          if aws ecr describe-images --repository-name "invoiceflow-${{ matrix.app }}" \
+               --image-ids imageTag="${{ github.sha }}" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "invoiceflow-${{ matrix.app }}:${{ github.sha }} already exists, skipping the build"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build and push ${{ matrix.app }}
+        if: steps.exists.outputs.found == 'false'
         env:
           IMAGE: ${{ steps.ecr.outputs.registry }}/invoiceflow-${{ matrix.app }}:${{ github.sha }}
         run: |
