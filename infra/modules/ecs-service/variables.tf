@@ -89,3 +89,8 @@ variable "scale_queue_name" {
   type        = string
   default     = null
 }
+
+variable "permissions_boundary" {
+  description = "ARN of the boundary both roles carry: the most they can ever do (created in the bootstrap)"
+  type        = string
+}

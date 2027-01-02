@@ -82,14 +82,20 @@ data "aws_region" "current" {}
 
 locals {
   registry = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${data.aws_region.current.name}.amazonaws.com"
+
+  # Created in bootstrap/github-oidc, applied by hand. Every role the pipeline creates carries it.
+  workload_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/invoiceflow-workload-boundary"
 }
 
 module "service" {
   source   = "../../modules/ecs-service"
   for_each = local.services
 
-  name          = "invoiceflow-prod-${each.key}"
-  cluster_arn   = aws_ecs_cluster.this.arn
+  name        = "invoiceflow-prod-${each.key}"
+  cluster_arn = aws_ecs_cluster.this.arn
+
+  permissions_boundary = local.workload_boundary
+
   image         = "${local.registry}/invoiceflow-${each.key}:${try(var.image_tags[each.key], "none")}"
   desired_count = try(each.value.desired_count, 1)
 
