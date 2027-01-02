@@ -19,3 +19,4 @@ Short write-ups of the bigger choices in this project: what the options were, wh
 - [0015 Retry failed jobs through SQS, park them in a dead-letter queue, and make processing idempotent](0015-retries-dlq-and-idempotency.md)
 - [0016 Store jobs in PostgreSQL on RDS, not DynamoDB](0016-postgresql-not-dynamodb.md)
 - [0017 Tag each image with the last commit that changed its service](0017-tag-images-by-last-change.md)
+- [0018 Cap every app role with a permissions boundary, and limit the deploy role to the project's services](0018-permissions-boundary-and-deploy-allow-list.md)

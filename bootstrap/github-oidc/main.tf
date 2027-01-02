@@ -93,13 +93,87 @@ resource "aws_iam_role" "apply" {
   })
 }
 
-# Everything except IAM
-resource "aws_iam_role_policy_attachment" "apply_poweruser" {
-  role       = aws_iam_role.apply.name
-  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
+# Only the AWS services this project uses. This replaced PowerUserAccess, which
+# allowed every service except IAM, including launching servers and Lambda functions.
+# A new service (for example Textract) fails with AccessDenied until it is added here.
+resource "aws_iam_role_policy" "apply_services" {
+  # The deploy role has to create and delete the project's resources, so it needs
+  # broad write access to these services. Skipped here only, not in .checkov.yaml,
+  # so the same checks still run on every app role's policy.
+  #checkov:skip=CKV_AWS_287:Deploy role, limited to the project's services
+  #checkov:skip=CKV_AWS_288:Deploy role, limited to the project's services
+  #checkov:skip=CKV_AWS_289:Deploy role, limited to the project's services; IAM is in apply_iam with a boundary
+  #checkov:skip=CKV_AWS_290:Deploy role, limited to the project's services
+  #checkov:skip=CKV_AWS_355:Deploy role, limited to the project's services
+  name = "project-services"
+  role = aws_iam_role.apply.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "ProjectServices"
+        Effect = "Allow"
+        Action = [
+          "ec2:*", # VPC, subnets, security groups, NAT. Launching servers is denied below.
+          "elasticloadbalancing:*",
+          "ecs:*",
+          "ecr:*",
+          "rds:*",
+          "s3:*",
+          "sqs:*",
+          "sns:*",
+          "cloudwatch:*",
+          "logs:*",
+          "route53:*",
+          "acm:*",
+          "application-autoscaling:*",
+          "secretsmanager:*", # RDS creates the database password secret as the caller
+        ]
+        Resource = "*"
+      },
+      {
+        Sid      = "KeysForRdsAndSecrets"
+        Effect   = "Allow"
+        Action   = ["kms:DescribeKey", "kms:CreateGrant", "kms:Decrypt", "kms:GenerateDataKey*"]
+        Resource = "*"
+        Condition = {
+          StringEquals = {
+            "kms:ViaService" = [
+              "rds.${local.region}.amazonaws.com",
+              "secretsmanager.${local.region}.amazonaws.com",
+            ]
+          }
+        }
+      },
+      {
+        Sid    = "NoServers"
+        Effect = "Deny"
+        Action = [
+          "ec2:RunInstances",
+          "ec2:StartInstances",
+          "ec2:RequestSpotInstances",
+          "ec2:RequestSpotFleet",
+          "ec2:CreateFleet",
+          "ec2:RunScheduledInstances",
+          "ec2:CreateLaunchTemplate",
+          "ec2:CreateLaunchTemplateVersion",
+          "ec2:AssociateIamInstanceProfile",
+          "ec2:ReplaceIamInstanceProfileAssociation",
+        ]
+        Resource = "*"
+      },
+    ]
+  })
 }
 
-# IAM, but only for roles whose names start with "invoiceflow-"
+# IAM, only for invoiceflow-dev-* and invoiceflow-prod-* roles, and only with the boundary
+locals {
+  app_roles = [
+    "arn:aws:iam::${local.account_id}:role/invoiceflow-dev-*",
+    "arn:aws:iam::${local.account_id}:role/invoiceflow-prod-*",
+  ]
+}
+
 resource "aws_iam_role_policy" "apply_iam" {
   name = "manage-invoiceflow-roles"
   role = aws_iam_role.apply.id
@@ -107,31 +181,79 @@ resource "aws_iam_role_policy" "apply_iam" {
     Version = "2012-10-17"
     Statement = [
       {
+        # Reading, tagging and deleting roles can't give anyone more power
+        Sid    = "ReadAndDeleteAppRoles"
         Effect = "Allow"
         Action = [
-          "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:UpdateRole",
-          "iam:TagRole", "iam:UntagRole", "iam:UpdateAssumeRolePolicy",
-          "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy",
-          "iam:AttachRolePolicy", "iam:DetachRolePolicy",
-          "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
-          "iam:ListInstanceProfilesForRole", "iam:PassRole",
-          "iam:PutRolePermissionsBoundary"
+          "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies",
+          "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole",
+          "iam:TagRole", "iam:UntagRole", "iam:UpdateRole",
+          "iam:UpdateAssumeRolePolicy", "iam:DeleteRole",
         ]
-        Resource = [
-          "arn:aws:iam::${local.account_id}:role/invoiceflow-dev-*",
-          "arn:aws:iam::${local.account_id}:role/invoiceflow-prod-*",
-        ]
+        Resource = local.app_roles
       },
       {
+        # Creating a role or changing its permissions only works if the role
+        # carries the boundary. Attaching AdministratorAccess to such a role
+        # still can't go past the boundary.
+        Sid    = "ChangeAppRolesOnlyWithBoundary"
+        Effect = "Allow"
+        Action = [
+          "iam:CreateRole", "iam:PutRolePermissionsBoundary",
+          "iam:PutRolePolicy", "iam:DeleteRolePolicy",
+          "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+        ]
+        Resource = local.app_roles
+        Condition = {
+          StringEquals = { "iam:PermissionsBoundary" = aws_iam_policy.workload_boundary.arn }
+        }
+      },
+      {
+        # App roles can only be handed to ECS tasks, not to Lambda or servers
+        Sid       = "PassAppRolesToEcsOnly"
+        Effect    = "Allow"
+        Action    = "iam:PassRole"
+        Resource  = local.app_roles
+        Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
+      },
+      {
+        # AWS creates these the first time a service is used in the account
+        Sid      = "ServiceLinkedRoles"
         Effect   = "Allow"
         Action   = "iam:CreateServiceLinkedRole"
+        Resource = "arn:aws:iam::${local.account_id}:role/aws-service-role/*"
+        Condition = {
+          StringEquals = {
+            "iam:AWSServiceName" = [
+              "ecs.amazonaws.com",
+              "ecs.application-autoscaling.amazonaws.com",
+              "elasticloadbalancing.amazonaws.com",
+              "rds.amazonaws.com",
+            ]
+          }
+        }
+      },
+      {
+        Sid      = "NeverRemoveTheBoundary"
+        Effect   = "Deny"
+        Action   = "iam:DeleteRolePermissionsBoundary"
         Resource = "*"
       },
       {
+        Sid    = "NeverChangeTheBoundaryItself"
+        Effect = "Deny"
+        Action = [
+          "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion",
+          "iam:SetDefaultPolicyVersion",
+        ]
+        Resource = aws_iam_policy.workload_boundary.arn
+      },
+      {
+        Sid      = "NeverTouchTheGithubRoles"
         Effect   = "Deny"
         Action   = "iam:*"
         Resource = "arn:aws:iam::${local.account_id}:role/invoiceflow-github-*"
-      }
+      },
     ]
   })
 }
