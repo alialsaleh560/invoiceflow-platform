@@ -36,5 +36,3 @@ skip-check:
   - CKV_AWS_394 # Availability zones are picked by name, which is fine in one account
   - CKV_TF_1    # The VPC module is pinned to an exact registry version, not a commit hash
 
-  # TEMPORARY: the apply role can manage invoiceflow-* roles. Fix next: a permissions boundary.
-  - CKV_AWS_289
